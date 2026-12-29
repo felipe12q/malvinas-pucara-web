@@ -1,0 +1,151 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+  <title>Malvinas 3D - Mision Pucara</title>
+  <style>
+    *{box-sizing:border-box;-webkit-tap-highlight-color:transparent;user-select:none}
+    html,body{margin:0;width:100%;height:100%;overflow:hidden;background:#07131f;color:#eef6ff;font-family:system-ui,-apple-system,sans-serif}
+    canvas{position:fixed;inset:0;width:100%;height:100%;display:block}
+    #menu{position:fixed;inset:0;z-index:5;display:flex;flex-direction:column;justify-content:space-between;padding:28px;background:linear-gradient(100deg,rgba(4,14,26,.92),rgba(7,24,42,.38))}
+    .tag{width:max-content;border:1px solid #74acdf77;background:#74acdf22;padding:7px 12px;border-radius:6px;color:#9ed2ff;font-size:12px;font-weight:800;letter-spacing:1px}
+    h1{font-size:clamp(38px,8vw,72px);line-height:.9;margin:auto 0 8px;text-transform:uppercase;text-shadow:0 8px 28px #000}
+    h1 span{display:block;color:#74acdf;font-size:.5em;letter-spacing:4px;margin-top:14px}
+    .menu-content{margin:auto 0}
+    .menu-content p{max-width:520px;color:#c9dfef}
+    button{border:1px solid #9be0ff55;border-radius:10px;color:#fff;background:#102d49;padding:13px 18px;font-weight:800;cursor:pointer}
+    #play{background:linear-gradient(90deg,#1d7cc4,#2ca1f0);font-size:18px;padding:17px 24px;margin-top:12px;box-shadow:0 8px 24px #1d7cc488}
+    #hud{display:none;position:fixed;z-index:4;inset:12px 12px auto;justify-content:space-between;align-items:flex-start;pointer-events:none}
+    .pill{background:#081626bb;border:1px solid #91cdfd55;border-radius:999px;padding:8px 12px;font-size:13px;font-weight:800}
+    #controls{display:none;position:fixed;z-index:6;inset:0;pointer-events:none}
+    #joy{position:absolute;left:20px;bottom:24px;width:130px;height:130px;border-radius:50%;border:2px solid #96d2ff66;background:#0a1c3080;pointer-events:auto}
+    #knob{position:absolute;width:52px;height:52px;left:39px;top:39px;border-radius:50%;background:#4da6dc;border:2px solid #dff3ff}
+    #actions{position:absolute;right:20px;bottom:24px;display:flex;flex-direction:column;gap:10px;pointer-events:auto}
+    #actions button{width:92px}
+    #fire{background:#b52f32;border-color:#ff9b9b}
+    #bomb{background:#bd7414;border-color:#ffd08a}
+    #banner{display:none;position:fixed;z-index:8;left:50%;top:62px;transform:translateX(-50%);background:#7c1717e8;border-radius:999px;padding:9px 16px;font-weight:800}
+  </style>
+</head>
+<body>
+  <canvas id="game"></canvas>
+  <div id="menu">
+    <div class="tag">OPERACION ATLANTICO SUR - 1982 - OFFLINE</div>
+    <div class="menu-content">
+      <h1>MALVINAS 3D<span>MISION PUCARA</span></h1>
+      <p>Despegá sobre el Atlántico Sur y atacá a la flota británica.</p>
+      <button id="play">DESPEGAR</button>
+    </div>
+  </div>
+  <div id="hud">
+    <div class="pill" id="health">VIDA 100%</div>
+    <div class="pill" id="score">PUNTOS 0</div>
+  </div>
+  <div id="banner"></div>
+  <div id="controls">
+    <div id="joy"><div id="knob"></div></div>
+    <div id="actions">
+      <button id="bomb">BOMBA</button>
+      <button id="fire">FUEGO</button>
+    </div>
+  </div>
+  <script>
+  (()=>{
+    const c=document.getElementById('game'),x=c.getContext('2d');
+    let w,h,dpr=1,t=0,last=performance.now(),playing=false,health=100,score=0;
+    const player={x:0,y:0,heading:0,speed:155};
+    const bullets=[],ships=[],smoke=[];
+    for(let i=0;i<3;i++) ships.push({x:(i-1)*220,y:-500-i*210,hp:3,hit:0,sink:0});
+    function resize(){dpr=Math.min(devicePixelRatio||1,1.5);w=innerWidth;h=innerHeight;c.width=w*dpr;c.height=h*dpr;x.setTransform(dpr,0,0,dpr,0,0)}
+    addEventListener('resize',resize);resize();
+    const keys={};
+    addEventListener('keydown',e=>{keys[e.code]=true;if(e.code==='Space')shoot()});
+    addEventListener('keyup',e=>keys[e.code]=false);
+    function banner(s){const b=document.getElementById('banner');b.textContent=s;b.style.display='block';clearTimeout(banner.q);banner.q=setTimeout(()=>b.style.display='none',2200)}
+    function shoot(){if(!playing)return;bullets.push({x:player.x+Math.sin(player.heading)*25,y:player.y-Math.cos(player.heading)*25,vx:Math.sin(player.heading)*520,vy:-Math.cos(player.heading)*520,life:2})}
+    document.getElementById('fire').onclick=shoot;
+    document.getElementById('bomb').onclick=()=>{if(!playing)return;bullets.push({x:player.x,y:player.y,vx:0,vy:0,life:4,bomb:true});banner('Bomba lanzada')};
+    document.getElementById('play').onclick=()=>{playing=true;document.getElementById('menu').style.display='none';document.getElementById('hud').style.display='flex';document.getElementById('controls').style.display='block';health=100;score=0};
+    const joy={dx:0,dy:0};
+    const zone=document.getElementById('joy'),knob=document.getElementById('knob');
+    zone.addEventListener('pointerdown',e=>zone.setPointerCapture(e.pointerId));
+    zone.addEventListener('pointermove',e=>{
+      if(!e.pressure&&!e.buttons)return;
+      const r=zone.getBoundingClientRect(),dx=(e.clientX-r.left-r.width/2)/(r.width*.42),dy=(e.clientY-r.top-r.height/2)/(r.height*.42),l=Math.hypot(dx,dy)||1;
+      joy.dx=Math.max(-1,Math.min(1,dx/l));joy.dy=Math.max(-1,Math.min(1,dy/l));
+      knob.style.transform=`translate(${joy.dx*38}px,${joy.dy*38}px)`;
+    });
+    function endJoy(){joy.dx=joy.dy=0;knob.style.transform='translate(0,0)'}
+    zone.addEventListener('pointerup',endJoy);zone.addEventListener('pointercancel',endJoy);
+    function worldToScreen(wx,wy,scale){
+      const rx=wx-player.x,ry=wy-player.y;
+      const cs=Math.cos(-player.heading),sn=Math.sin(-player.heading);
+      const sx=rx*cs-ry*sn,sy=rx*sn+ry*cs;
+      const z=300-sy*.32;
+      return{x:w/2+sx*(scale||1),y:h*.61+sy*.18-sy*.05*(z/300),scale:z/300};
+    }
+    function loop(now){
+      requestAnimationFrame(loop);
+      const dt=Math.min((now-last)/1000,.05);last=now;t+=dt;
+      if(playing){
+        const left=keys.KeyA||keys.ArrowLeft,right=keys.KeyD||keys.ArrowRight;
+        player.heading+=(right?1:0-(left?1:0)+joy.dx)*dt*1.5;
+        const accel=(keys.KeyW||keys.ArrowUp||joy.dy<-.2)?1:-((keys.KeyS||keys.ArrowDown||joy.dy>.2)?.25:0);
+        player.x+=Math.sin(player.heading)*player.speed*dt*(.65+accel*.35);
+        player.y-=Math.cos(player.heading)*player.speed*dt*(.65+accel*.35);
+      }
+      for(let i=bullets.length-1;i>=0;i--){
+        const b=bullets[i];b.life-=dt;b.x+=b.vx*dt;b.y+=b.vy*dt;
+        if(b.life<=0){bullets.splice(i,1);continue}
+        for(const s of ships){
+          if(s.sink<1&&Math.hypot(b.x-s.x,b.y-s.y)<55){
+            s.hp--;s.hit=1;bullets.splice(i,1);
+            if(s.hp<=0){s.sink=.01;score+=1000;banner('Buque hundido! +1000')}
+            else{score+=100;banner('Impacto directo')}
+            break;
+          }
+        }
+      }
+      for(const s of ships)if(s.sink>0)s.sink=Math.min(1,s.sink+dt*.025);
+      draw();
+    }
+    function draw(){
+      const sky=x.createLinearGradient(0,0,0,h*.62);sky.addColorStop(0,'#2f648f');sky.addColorStop(1,'#86b9d7');
+      x.fillStyle=sky;x.fillRect(0,0,w,h*.62);
+      const sea=x.createLinearGradient(0,h*.55,0,h);sea.addColorStop(0,'#2b7899');sea.addColorStop(1,'#08263a');
+      x.fillStyle=sea;x.fillRect(0,h*.58,w,h*.42);
+      x.strokeStyle='#b9dce8';x.globalAlpha=.25;
+      for(let i=0;i<18;i++){const y=h*.61+i*i*1.1+(t*18+i*7)%24;x.beginPath();x.moveTo(0,y);x.bezierCurveTo(w*.3,y+8,w*.7,y-8,w,y);x.stroke()}
+      x.globalAlpha=1;
+      // Islas
+      const islands=[[-620,-2200],[580,-2600],[-800,-4100],[760,-4700]];
+      islands.forEach((q,i)=>{
+        const p=worldToScreen(q[0],q[1],1),qsize=100*p.scale;
+        if(p.y>h*.5&&p.y<h+100&&qsize>3){x.fillStyle=i%2?'#596d48':'#4d6342';x.beginPath();x.ellipse(p.x,p.y,qsize*1.6,qsize*.55,0,0,Math.PI*2);x.fill()}
+      });
+      // Buques
+      for(const s of ships){
+        const p=worldToScreen(s.x,s.y,1);
+        if(p.y<h*.25||p.y>h+300)continue;
+        x.save();x.translate(p.x,p.y);x.rotate(player.heading*.08+s.hit*.1);s.hit*=.9;
+        x.scale(Math.max(.25,p.scale),Math.max(.25,p.scale));
+        x.fillStyle=s.sink?'#3b2020':'#3d4a55';x.beginPath();x.moveTo(-85,10);x.lineTo(85,10);x.lineTo(58,30);x.lineTo(-58,30);x.closePath();x.fill();
+        x.fillStyle='#b3c1cc';x.fillRect(-10,-40,20,50);x.fillRect(-38,-20,76,18);x.strokeStyle='#dbe7ef';x.lineWidth=4;x.beginPath();x.moveTo(0,-40);x.lineTo(0,-72);x.stroke();
+        x.restore();
+      }
+      // Jugador
+      x.save();x.translate(w/2,h*.72);x.rotate(-player.heading*.12);
+      x.fillStyle='#64735c';x.beginPath();x.moveTo(0,-58);x.lineTo(-18,-8);x.lineTo(-76,18);x.lineTo(-18,8);x.lineTo(-12,38);x.lineTo(0,24);x.lineTo(12,38);x.lineTo(18,8);x.lineTo(76,18);x.lineTo(18,-8);x.closePath();x.fill();
+      x.fillStyle='#91a4a1';x.beginPath();x.moveTo(0,-58);x.lineTo(-8,-18);x.lineTo(8,-18);x.closePath();x.fill();x.restore();
+      // Proyectiles
+      x.fillStyle='#ffe17a';
+      for(const b of bullets){const p=worldToScreen(b.x,b.y,1);x.beginPath();x.arc(p.x,p.y,b.bomb?7:3,0,Math.PI*2);x.fill()}
+      document.getElementById('health').textContent=`VIDA ${health}%`;
+      document.getElementById('score').textContent=`PUNTOS ${score}`;
+    }
+    requestAnimationFrame(loop);
+  })();
+  </script>
+</body>
+</html>
